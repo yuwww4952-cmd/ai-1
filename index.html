@@ -18,7 +18,446 @@
   </head>
   <body>
     <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <script>
+      (function () {
+        var STORAGE_KEY = 'shipping_calc_b_creator_name';
+        var DEFAULT_CREATOR = '홍길동';
+        var EXTRA_RANGE = 5000;
+
+        function formatWon(v) {
+          return Number(v).toLocaleString('ko-KR') + '원';
+        }
+
+        function parseNum(raw) {
+          var normalized = String(raw || '').trim().replace(/,/g, '');
+          if (normalized === '') return null;
+          if (!/^-?\d+(\.\d+)?$/.test(normalized)) return NaN;
+          var parsed = Number(normalized);
+          return Number.isFinite(parsed) ? parsed : NaN;
+        }
+
+        function calculate(origRaw, discRaw, threshRaw) {
+          var orig = parseNum(origRaw);
+          var disc = parseNum(discRaw);
+          var thresh = parseNum(threshRaw);
+          if (orig === null || disc === null || thresh === null) {
+            return {
+              ok: false,
+              message: '값을 확인해 주세요',
+              detail: '상품정가, 할인금액, 무료배송 기준을 모두 입력해 주세요.',
+            };
+          }
+          if (Number.isNaN(orig) || Number.isNaN(disc) || Number.isNaN(thresh)) {
+            return {
+              ok: false,
+              message: '값을 확인해 주세요',
+              detail: '숫자 형식으로 입력해 주세요.',
+            };
+          }
+          if (orig < 0 || disc < 0 || thresh < 0) {
+            return {
+              ok: false,
+              message: '값을 확인해 주세요',
+              detail: '0 이상의 값을 입력해 주세요. 음수는 입력할 수 없습니다.',
+            };
+          }
+          if (disc > orig) {
+            return {
+              ok: false,
+              message: '값을 확인해 주세요',
+              detail: '할인금액은 상품정가보다 클 수 없습니다.',
+            };
+          }
+          var payment = orig - disc;
+          var status = '배송비 부과';
+          if (payment >= thresh) {
+            status = '무료배송';
+          } else if (payment >= thresh - EXTRA_RANGE) {
+            status = '추가 구매 안내';
+          }
+          var shortfall = status === '무료배송' ? null : thresh - payment;
+          return {
+            ok: true,
+            originalPrice: orig,
+            discountAmount: disc,
+            freeShippingThreshold: thresh,
+            paymentAmount: payment,
+            status: status,
+            shortfall: shortfall,
+            shortfallMessage:
+              shortfall === null ? null : formatWon(shortfall) + ' 더 구매하면 무료배송',
+          };
+        }
+
+        function renderStaticApp() {
+          if (window.__APP_MOUNTED__ || window.__STATIC_MOUNTED__) return;
+          var root = document.getElementById('root');
+          if (!root) return;
+          window.__STATIC_MOUNTED__ = true;
+
+          if (!document.getElementById('static-fallback-style')) {
+            var style = document.createElement('style');
+            style.id = 'static-fallback-style';
+            style.textContent =
+              '*,*::before,*::after{box-sizing:border-box}' +
+              'body{margin:0;background:#f8fafc;color:#0f172a;font-family:"Plus Jakarta Sans","Noto Sans KR",-apple-system,BlinkMacSystemFont,sans-serif;-webkit-font-smoothing:antialiased}' +
+              '.sf-app{min-height:100vh;display:flex;flex-direction:column}' +
+              '.sf-header{background:#fff;border-bottom:1px solid #e2e8f0}' +
+              '.sf-header-in{max-width:64rem;margin:0 auto;padding:0 24px;height:64px;display:flex;align-items:center;justify-content:space-between;gap:16px}' +
+              '.sf-title{margin:0;font-size:18px;font-weight:700;letter-spacing:-0.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+              '.sf-creator-btn{background:none;border:0;padding:4px 6px;font:inherit;font-size:15px;font-weight:500;color:#334155;cursor:pointer;white-space:nowrap;border-radius:4px}' +
+              '.sf-creator-btn:hover{color:#020617;text-decoration:underline}' +
+              '.sf-creator-form{display:flex;align-items:center;gap:6px}' +
+              '.sf-creator-input{width:110px;padding:4px 8px;font:inherit;font-size:14px;border:1px solid #cbd5e1;border-radius:6px;background:#f8fafc}' +
+              '.sf-creator-save,.sf-creator-cancel{padding:4px 8px;font:inherit;font-size:12px;border-radius:6px;cursor:pointer;border:1px solid #cbd5e1;background:#fff}' +
+              '.sf-creator-save{background:#1d4ed8;border-color:#1d4ed8;color:#fff}' +
+              '.sf-main{flex:1;width:100%;max-width:64rem;margin:0 auto;padding:40px 24px}' +
+              '.sf-intro{margin:0 0 32px;font-size:14px;color:#475569;line-height:1.6;max-width:42rem}' +
+              '.sf-grid{display:grid;grid-template-columns:1fr;gap:32px;align-items:start}' +
+              '@media(min-width:1024px){.sf-grid{grid-template-columns:1fr 1fr}}' +
+              '.sf-card{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:28px}' +
+              '.sf-h2{margin:0 0 24px;font-size:16px;font-weight:600;color:#0f172a}' +
+              '.sf-field{margin-bottom:20px}' +
+              '.sf-label{display:block;font-size:14px;font-weight:500;color:#334155;margin-bottom:6px}' +
+              '.sf-input-wrap{position:relative}' +
+              '.sf-input{width:100%;height:44px;padding:0 40px 0 14px;font-size:16px;font-family:"IBM Plex Mono",monospace;font-variant-numeric:tabular-nums;color:#0f172a;background:#fff;border:1px solid #cbd5e1;border-radius:8px;outline:none}' +
+              '.sf-input:focus{border-color:#2563eb;box-shadow:0 0 0 3px rgba(37,99,235,0.15)}' +
+              '.sf-unit{position:absolute;right:14px;top:50%;transform:translateY(-50%);font-size:14px;color:#64748b;pointer-events:none}' +
+              '.sf-actions{display:flex;gap:12px;padding-top:8px}' +
+              '.sf-submit{flex:1;height:44px;padding:0 24px;background:#1d4ed8;color:#fff;border:0;border-radius:8px;font:inherit;font-size:14px;font-weight:600;cursor:pointer}' +
+              '.sf-submit:hover{background:#1e40af}' +
+              '.sf-reset{height:44px;padding:0 16px;background:#fff;color:#334155;border:1px solid #cbd5e1;border-radius:8px;font:inherit;font-size:14px;font-weight:500;cursor:pointer}' +
+              '.sf-reset:hover{background:#f8fafc}' +
+              '.sf-presets{margin-top:24px;padding-top:20px;border-top:1px solid #f1f5f9;display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:12px;color:#64748b}' +
+              '.sf-preset-btn{background:none;border:0;padding:0;font:inherit;font-size:12px;color:#475569;cursor:pointer}' +
+              '.sf-preset-btn:hover{color:#1d4ed8;text-decoration:underline}' +
+              '.sf-empty{padding:40px 0;text-align:center}' +
+              '.sf-empty-t{margin:0;font-size:14px;font-weight:500;color:#334155}' +
+              '.sf-empty-s{margin:6px 0 0;font-size:12px;color:#64748b}' +
+              '.sf-alert{border:1px solid #fecaca;background:#fef2f2;border-radius:8px;padding:20px}' +
+              '.sf-alert-t{margin:0;font-size:16px;font-weight:600;color:#b91c1c}' +
+              '.sf-alert-s{margin:4px 0 0;font-size:14px;color:#991b1b}' +
+              '.sf-pay-block{padding-bottom:24px;border-bottom:1px solid #f1f5f9;margin-bottom:24px}' +
+              '.sf-kicker{font-size:12px;font-weight:500;color:#64748b}' +
+              '.sf-pay-val{margin-top:6px;font-size:34px;font-weight:700;font-family:"IBM Plex Mono",monospace;font-variant-numeric:tabular-nums;color:#020617;letter-spacing:-0.02em}' +
+              '.sf-pay-sub{margin-top:8px;font-size:12px;color:#64748b;font-family:"IBM Plex Mono",monospace;font-variant-numeric:tabular-nums}' +
+              '.sf-status{border-radius:8px;padding:16px;border:1px solid #e2e8f0;margin-bottom:20px}' +
+              '.sf-status-free{background:#f0fdf4;border-color:#bbf7d0}' +
+              '.sf-status-extra{background:#fffbeb;border-color:#fde68a}' +
+              '.sf-status-fee{background:#fff1f2;border-color:#fecdd3}' +
+              '.sf-status-val{margin-top:2px;font-size:18px;font-weight:700}' +
+              '.sf-status-free .sf-status-val{color:#047857}' +
+              '.sf-status-extra .sf-status-val{color:#b45309}' +
+              '.sf-status-fee .sf-status-val{color:#be123c}' +
+              '.sf-status-desc{margin:4px 0 0;font-size:14px;color:#334155}' +
+              '.sf-shortfall{border:1px solid #e2e8f0;background:#f8fafc;border-radius:8px;padding:16px;margin-bottom:20px}' +
+              '.sf-shortfall-val{margin:4px 0 0;font-size:16px;font-weight:700;color:#020617;font-family:"IBM Plex Mono",monospace;font-variant-numeric:tabular-nums}' +
+              '.sf-bar-head{display:flex;justify-content:space-between;font-size:12px;color:#475569;font-family:"IBM Plex Mono",monospace;font-variant-numeric:tabular-nums;margin-bottom:8px}' +
+              '.sf-bar-track{height:8px;background:#f1f5f9;border-radius:999px;overflow:hidden}' +
+              '.sf-bar-fill{height:100%;border-radius:999px;transform-origin:left}' +
+              '.sf-rules{margin-top:32px}' +
+              '.sf-rules-h{margin:0 0 12px;font-size:14px;font-weight:600;color:#0f172a}' +
+              '.sf-dl{margin:0;border-top:1px solid #e2e8f0;border-bottom:1px solid #e2e8f0;font-size:14px}' +
+              '.sf-dl-row{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:12px 0;border-bottom:1px solid #e2e8f0}' +
+              '.sf-dl-row:last-child{border-bottom:0}' +
+              '.sf-dl-row dt{color:#475569}' +
+              '.sf-dl-row dd{margin:0;font-weight:600;white-space:nowrap}';
+            document.head.appendChild(style);
+          }
+
+          var creatorName = DEFAULT_CREATOR;
+          try {
+            var saved = window.localStorage.getItem(STORAGE_KEY);
+            if (saved && saved.trim()) creatorName = saved.trim();
+          } catch (e) {}
+
+          root.innerHTML =
+            '<div class="sf-app">' +
+              '<header class="sf-header">' +
+                '<div class="sf-header-in">' +
+                  '<h1 class="sf-title">무료배송·결제 금액 계산기 (B형)</h1>' +
+                  '<div id="sf-creator-slot"></div>' +
+                '</div>' +
+              '</header>' +
+              '<main class="sf-main">' +
+                '<p class="sf-intro">상품정가, 할인금액, 무료배송 기준을 입력하고 계산하기 버튼을 누르면 최종 결제 금액과 배송 판정 결과를 확인할 수 있습니다.</p>' +
+                '<div class="sf-grid">' +
+                  '<section class="sf-card" aria-label="금액 입력">' +
+                    '<h2 class="sf-h2">금액 입력</h2>' +
+                    '<form id="sf-form" novalidate>' +
+                      '<div class="sf-field">' +
+                        '<label class="sf-label" for="sf-orig">상품정가</label>' +
+                        '<div class="sf-input-wrap">' +
+                          '<input id="sf-orig" class="sf-input" type="text" inputmode="numeric" autocomplete="off" placeholder="예: 35000" />' +
+                          '<span class="sf-unit" aria-hidden="true">원</span>' +
+                        '</div>' +
+                      '</div>' +
+                      '<div class="sf-field">' +
+                        '<label class="sf-label" for="sf-disc">할인금액</label>' +
+                        '<div class="sf-input-wrap">' +
+                          '<input id="sf-disc" class="sf-input" type="text" inputmode="numeric" autocomplete="off" placeholder="예: 5000" />' +
+                          '<span class="sf-unit" aria-hidden="true">원</span>' +
+                        '</div>' +
+                      '</div>' +
+                      '<div class="sf-field">' +
+                        '<label class="sf-label" for="sf-thresh">무료배송 기준</label>' +
+                        '<div class="sf-input-wrap">' +
+                          '<input id="sf-thresh" class="sf-input" type="text" inputmode="numeric" autocomplete="off" placeholder="예: 30000" />' +
+                          '<span class="sf-unit" aria-hidden="true">원</span>' +
+                        '</div>' +
+                      '</div>' +
+                      '<div class="sf-actions">' +
+                        '<button type="submit" class="sf-submit">계산하기</button>' +
+                        '<button type="button" id="sf-reset" class="sf-reset">초기화</button>' +
+                      '</div>' +
+                    '</form>' +
+                    '<div class="sf-presets">' +
+                      '<span>빠른 입력:</span>' +
+                      '<button type="button" class="sf-preset-btn" data-o="35000" data-d="5000" data-t="30000">무료배송 예시</button>' +
+                      '<span aria-hidden="true">·</span>' +
+                      '<button type="button" class="sf-preset-btn" data-o="32000" data-d="5000" data-t="30000">추가 구매 예시</button>' +
+                      '<span aria-hidden="true">·</span>' +
+                      '<button type="button" class="sf-preset-btn" data-o="25000" data-d="4000" data-t="30000">배송비 부과 예시</button>' +
+                    '</div>' +
+                  '</section>' +
+                  '<div>' +
+                    '<section class="sf-card" aria-label="계산 결과" aria-live="polite">' +
+                      '<h2 class="sf-h2">계산 결과</h2>' +
+                      '<div id="sf-result">' +
+                        '<div class="sf-empty">' +
+                          '<p class="sf-empty-t">아직 계산 결과가 없습니다</p>' +
+                          '<p class="sf-empty-s">왼쪽 입력칸에 금액을 입력한 뒤 계산하기 버튼을 눌러 주세요.</p>' +
+                        '</div>' +
+                      '</div>' +
+                    '</section>' +
+                    '<section class="sf-rules" aria-label="판정 기준 안내">' +
+                      '<h2 class="sf-rules-h">판정 기준 안내</h2>' +
+                      '<dl class="sf-dl">' +
+                        '<div class="sf-dl-row"><dt>결제 금액 ≥ 무료배송 기준</dt><dd style="color:#047857">무료배송</dd></div>' +
+                        '<div class="sf-dl-row"><dt>무료배송 기준 − 5,000원 ≤ 결제 금액 &lt; 무료배송 기준</dt><dd style="color:#b45309">추가 구매 안내</dd></div>' +
+                        '<div class="sf-dl-row"><dt>결제 금액 &lt; 무료배송 기준 − 5,000원</dt><dd style="color:#be123c">배송비 부과</dd></div>' +
+                      '</dl>' +
+                    '</section>' +
+                  '</div>' +
+                '</div>' +
+              '</main>' +
+            '</div>';
+
+          var creatorSlot = document.getElementById('sf-creator-slot');
+          function renderCreator(editing) {
+            creatorSlot.innerHTML = '';
+            if (!editing) {
+              var btn = document.createElement('button');
+              btn.type = 'button';
+              btn.className = 'sf-creator-btn';
+              btn.title = '클릭하여 제작자 이름을 수정하세요';
+              btn.textContent = '제작자: ' + creatorName;
+              btn.addEventListener('click', function () {
+                renderCreator(true);
+              });
+              creatorSlot.appendChild(btn);
+            } else {
+              var form = document.createElement('form');
+              form.className = 'sf-creator-form';
+              var lbl = document.createElement('span');
+              lbl.textContent = '제작자:';
+              lbl.style.fontSize = '14px';
+              lbl.style.color = '#475569';
+              var inp = document.createElement('input');
+              inp.type = 'text';
+              inp.className = 'sf-creator-input';
+              inp.value = creatorName;
+              inp.maxLength = 20;
+              inp.placeholder = '한글 이름';
+              var saveBtn = document.createElement('button');
+              saveBtn.type = 'submit';
+              saveBtn.className = 'sf-creator-save';
+              saveBtn.textContent = '저장';
+              var cancelBtn = document.createElement('button');
+              cancelBtn.type = 'button';
+              cancelBtn.className = 'sf-creator-cancel';
+              cancelBtn.textContent = '취소';
+              cancelBtn.addEventListener('click', function () {
+                renderCreator(false);
+              });
+              form.addEventListener('submit', function (ev) {
+                ev.preventDefault();
+                var next = inp.value.trim() || DEFAULT_CREATOR;
+                creatorName = next;
+                try {
+                  window.localStorage.setItem(STORAGE_KEY, next);
+                } catch (e) {}
+                renderCreator(false);
+              });
+              form.appendChild(lbl);
+              form.appendChild(inp);
+              form.appendChild(saveBtn);
+              form.appendChild(cancelBtn);
+              creatorSlot.appendChild(form);
+              inp.focus();
+              inp.select();
+            }
+          }
+          renderCreator(false);
+
+          var origInput = document.getElementById('sf-orig');
+          var discInput = document.getElementById('sf-disc');
+          var threshInput = document.getElementById('sf-thresh');
+          var resultEl = document.getElementById('sf-result');
+
+          function renderOutcome(res) {
+            resultEl.innerHTML = '';
+            if (!res) {
+              resultEl.innerHTML =
+                '<div class="sf-empty">' +
+                  '<p class="sf-empty-t">아직 계산 결과가 없습니다</p>' +
+                  '<p class="sf-empty-s">왼쪽 입력칸에 금액을 입력한 뒤 계산하기 버튼을 눌러 주세요.</p>' +
+                '</div>';
+              return;
+            }
+            if (!res.ok) {
+              var alertBox = document.createElement('div');
+              alertBox.className = 'sf-alert';
+              alertBox.setAttribute('role', 'alert');
+              var t = document.createElement('p');
+              t.className = 'sf-alert-t';
+              t.textContent = res.message;
+              var s = document.createElement('p');
+              s.className = 'sf-alert-s';
+              s.textContent = res.detail;
+              alertBox.appendChild(t);
+              alertBox.appendChild(s);
+              resultEl.appendChild(alertBox);
+              return;
+            }
+
+            var payBlock = document.createElement('div');
+            payBlock.className = 'sf-pay-block';
+            var pk = document.createElement('div');
+            pk.className = 'sf-kicker';
+            pk.textContent = '결제 금액';
+            var pv = document.createElement('div');
+            pv.className = 'sf-pay-val';
+            pv.textContent = formatWon(res.paymentAmount);
+            var ps = document.createElement('div');
+            ps.className = 'sf-pay-sub';
+            ps.textContent =
+              '상품정가 ' + formatWon(res.originalPrice) + ' − 할인금액 ' + formatWon(res.discountAmount);
+            payBlock.appendChild(pk);
+            payBlock.appendChild(pv);
+            payBlock.appendChild(ps);
+            resultEl.appendChild(payBlock);
+
+            var statusClass =
+              res.status === '무료배송'
+                ? 'sf-status-free'
+                : res.status === '추가 구매 안내'
+                ? 'sf-status-extra'
+                : 'sf-status-fee';
+            var barColor =
+              res.status === '무료배송'
+                ? '#059669'
+                : res.status === '추가 구매 안내'
+                ? '#f59e0b'
+                : '#e11d48';
+            var descText =
+              res.status === '무료배송'
+                ? '무료배송 기준 금액을 충족했습니다.'
+                : res.status === '추가 구매 안내'
+                ? '무료배송 기준까지 5,000원 이내로 남았습니다.'
+                : '무료배송 기준에 미달하여 배송비가 부과됩니다.';
+
+            var statusBox = document.createElement('div');
+            statusBox.className = 'sf-status ' + statusClass;
+            var sk = document.createElement('div');
+            sk.className = 'sf-kicker';
+            sk.textContent = '판정';
+            var sv = document.createElement('div');
+            sv.className = 'sf-status-val';
+            sv.textContent = res.status;
+            var sd = document.createElement('p');
+            sd.className = 'sf-status-desc';
+            sd.textContent = descText;
+            statusBox.appendChild(sk);
+            statusBox.appendChild(sv);
+            statusBox.appendChild(sd);
+            resultEl.appendChild(statusBox);
+
+            if (res.shortfallMessage !== null) {
+              var sfBox = document.createElement('div');
+              sfBox.className = 'sf-shortfall';
+              var sfk = document.createElement('div');
+              sfk.className = 'sf-kicker';
+              sfk.textContent = '부족분 안내';
+              var sfv = document.createElement('p');
+              sfv.className = 'sf-shortfall-val';
+              sfv.textContent = res.shortfallMessage;
+              sfBox.appendChild(sfk);
+              sfBox.appendChild(sfv);
+              resultEl.appendChild(sfBox);
+            }
+
+            var ratio =
+              res.freeShippingThreshold === 0
+                ? 100
+                : Math.min(100, Math.max(0, Math.round((res.paymentAmount / res.freeShippingThreshold) * 100)));
+            var barHead = document.createElement('div');
+            barHead.className = 'sf-bar-head';
+            var bl = document.createElement('span');
+            bl.textContent = '무료배송 기준 ' + formatWon(res.freeShippingThreshold);
+            var br = document.createElement('span');
+            br.textContent = ratio + '%';
+            barHead.appendChild(bl);
+            barHead.appendChild(br);
+
+            var track = document.createElement('div');
+            track.className = 'sf-bar-track';
+            var fill = document.createElement('div');
+            fill.className = 'sf-bar-fill';
+            fill.style.background = barColor;
+            fill.style.transform = 'scaleX(' + ratio / 100 + ')';
+            track.appendChild(fill);
+            resultEl.appendChild(barHead);
+            resultEl.appendChild(track);
+          }
+
+          document.getElementById('sf-form').addEventListener('submit', function (ev) {
+            ev.preventDefault();
+            renderOutcome(calculate(origInput.value, discInput.value, threshInput.value));
+          });
+
+          document.getElementById('sf-reset').addEventListener('click', function () {
+            origInput.value = '';
+            discInput.value = '';
+            threshInput.value = '';
+            renderOutcome(null);
+          });
+
+          var presetBtns = root.querySelectorAll('.sf-preset-btn');
+          for (var i = 0; i < presetBtns.length; i++) {
+            presetBtns[i].addEventListener('click', function () {
+              origInput.value = this.getAttribute('data-o') || '';
+              discInput.value = this.getAttribute('data-d') || '';
+              threshInput.value = this.getAttribute('data-t') || '';
+              renderOutcome(calculate(origInput.value, discInput.value, threshInput.value));
+            });
+          }
+        }
+
+        window.__renderStaticApp = renderStaticApp;
+        window.addEventListener('DOMContentLoaded', function () {
+          setTimeout(function () {
+            if (!window.__APP_MOUNTED__) {
+              renderStaticApp();
+            }
+          }, 800);
+        });
+      })();
+    </script>
+    <script
+      type="module"
+      src="/src/main.tsx"
+      onerror="window.__renderStaticApp && window.__renderStaticApp()"
+    ></script>
   </body>
 </html>
-
